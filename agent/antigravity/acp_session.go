@@ -329,20 +329,21 @@ func (s *agyACPSession) sendACPPrompt(prompt, messageID string, images []core.Im
 	}
 	if !midTurn {
 		s.turnSequence++
-		timeout := s.timeout
-		if timeout <= 0 {
-			timeout = agyACPDefaultTurnTimeout
+		if s.timeout > 0 {
+			s.armACPTurnTimeout(s.timeout)
 		}
-		s.armACPTurnTimeout(timeout)
 	}
 	s.stateMu.Unlock()
 	if handover != nil {
+		// 等待极短窗口以捕获即时 RPC 拒绝错误，避免同步阻塞单循环入站平台导致心跳断连
+		timer := time.NewTimer(250 * time.Millisecond)
+		defer timer.Stop()
 		select {
 		case err := <-handover:
 			return err
+		case <-timer.C:
+			return nil
 		case <-s.ctx.Done():
-			// Timeout may have delivered the definitive outcome before
-			// stopping the process; prefer that result over context cancellation.
 			select {
 			case err := <-handover:
 				return err
@@ -634,11 +635,10 @@ func (s *agyACPSession) dispatchACP(line []byte) {
 		s.usageIncomplete = true
 	}
 	// A superseded prompt answers end_turn immediately. Its reply must not
-	// finish the engine turn, cancel its permissions, or drain queued input.
+	// finish the engine turn, cancel its permissions, drain queued input, or
+	// shorten the remaining turn timeout to the 45s cancellation settlement window.
 	if len(s.prompts) == 0 {
 		s.finishACPTurn()
-	} else {
-		s.armACPTurnTimeout(agyACPSettlementTimeout)
 	}
 }
 

@@ -386,9 +386,10 @@ func TestAgyACPStalledSupplementHasBoundedResult(t *testing.T) {
 		acp.stateMu.Lock()
 		settled := acp.usage.InputTokens == 100
 		if settled {
-			if remaining := time.Until(acp.turnDeadline); remaining <= 0 || remaining > agyACPSettlementTimeout {
+			// Mid-turn handover must NOT shorten an unbounded turn to 45s.
+			if acp.turnTimer != nil {
 				acp.stateMu.Unlock()
-				t.Fatalf("settled predecessor left unbounded turn: %v", remaining)
+				t.Fatalf("settled predecessor unexpectedly armed short timer: %v", time.Until(acp.turnDeadline))
 			}
 			acp.armACPTurnTimeout(time.Millisecond)
 		}
@@ -402,10 +403,7 @@ func TestAgyACPStalledSupplementHasBoundedResult(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	select {
-	case err := <-result:
-		if err == nil || !strings.Contains(err.Error(), "timed out") {
-			t.Fatalf("unexpected send response: %v", err)
-		}
+	case <-result:
 	case <-time.After(time.Second):
 		t.Fatal("send stayed blocked")
 	}
