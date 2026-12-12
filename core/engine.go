@@ -429,6 +429,7 @@ type Engine struct {
 	agentSessionIdleTimeoutNanos atomic.Int64
 	agentSessionIdleSeq          atomic.Uint64
 	maxQueuedMessages            int
+	busyMessageMode              string
 	dirHistory                   *DirHistory
 	baseWorkDir                  string
 	projectState                 *ProjectStateStore
@@ -835,6 +836,7 @@ func NewEngine(name string, ag Agent, platforms []Platform, sessionStorePath str
 		eventIdleTimeout:           defaultEventIdleTimeout,
 		staleLockBreakAfter:        busyStaleLockMaxHeld,
 		maxQueuedMessages:          defaultMaxQueuedMessages,
+		busyMessageMode:            "queue",
 		showContextIndicator:       true,
 		showWorkdirIndicator:       true,
 		shell:                      defaultShell(),
@@ -1531,6 +1533,20 @@ func (e *Engine) stopHookEventType() HookEventType {
 func (e *Engine) SetMaxQueuedMessages(n int) {
 	if n > 0 {
 		e.maxQueuedMessages = n
+	}
+}
+
+// SetBusyMessageMode configures how ordinary messages arriving on a busy session
+// are handled: "queue" (default) or "steer" (inject mid-turn when supported,
+// falling back to queue on error).
+func (e *Engine) SetBusyMessageMode(mode string) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "steer":
+		e.busyMessageMode = "steer"
+	case "queue", "":
+		e.busyMessageMode = "queue"
+	default:
+		slog.Warn("engine: ignoring unknown queue.mode", "mode", mode)
 	}
 }
 
@@ -3407,7 +3423,10 @@ func (e *Engine) processMessage(p Platform, msg *Message) {
 				}
 			}
 		}
-		// ── end self-heal; queueing path below is unchanged ────────────────
+		// ── end self-heal; steer or queue when session is busy ─────────────
+		if e.busyMessageMode == "steer" && e.trySteerBusySession(p, msg, interactiveKey) {
+			return
+		}
 		// Session is busy — try to queue the message for the running turn
 		// so the agent processes it immediately after the current turn ends.
 		if e.queueMessageForBusySession(p, msg, interactiveKey) {
@@ -3602,6 +3621,56 @@ func (e *Engine) maybeAutoResetSessionOnIdle(p Platform, msg *Message, sessions 
 
 	e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgSessionAutoResetIdle, int(e.resetOnIdle/time.Minute)))
 	return newSession, newGen
+}
+
+// trySteerBusySession injects a normal user message directly into an active turn
+// when queue.mode = "steer" and the live agent session supports mid-turn input.
+// Returns true if handled (injected or dropped as stale), false to fall back to queueing.
+func (e *Engine) trySteerBusySession(p Platform, msg *Message, interactiveKey string) bool {
+	e.interactiveMu.Lock()
+	state, hasState := e.interactiveStates[interactiveKey]
+	if !hasState || state == nil {
+		e.interactiveMu.Unlock()
+		return false
+	}
+	state.mu.Lock()
+	e.interactiveMu.Unlock()
+
+	if state.stopped || state.agentSession == nil || !state.agentSession.Alive() || len(state.pendingMessages) > 0 {
+		state.mu.Unlock()
+		return false
+	}
+	if e.isStaleUserMessageLocked(state, msg.UserMessageTimeMs) {
+		snap := userMessageWatermarkSnapshotLocked(state)
+		state.mu.Unlock()
+		e.logStaleUserMessageDropped("reject_before_steer", msg, interactiveKey, snap)
+		return true
+	}
+	agentSession := state.agentSession
+	busySession := state.busySession
+	state.mu.Unlock()
+
+	if perTurn, ok := agentSession.(PerTurnProcessSession); ok && perTurn.SpawnsProcessPerTurn() {
+		return false
+	}
+	if err := agentSession.Send(msg.Content, msg.MessageID, msg.Images, msg.Files); err != nil {
+		slog.Debug("busy steer failed, falling back to queue",
+			"session", msg.SessionKey,
+			"interactive_key", interactiveKey,
+			"error", err,
+		)
+		return false
+	}
+	if busySession != nil {
+		busySession.TouchUserActivity()
+	}
+	runMessageAccepted(msg)
+	slog.Info("user message steered mid-turn",
+		"session", msg.SessionKey,
+		"interactive_key", interactiveKey,
+		"msg_id", msg.MessageID,
+	)
+	return true
 }
 
 // queueMessageForBusySession queues a message for later delivery when the

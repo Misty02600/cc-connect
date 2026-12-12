@@ -722,9 +722,12 @@ func main() {
 			engine.SetStopHookEvent(core.HookEventType(strings.ToLower(v)))
 		}
 
-		// Wire queue depth
+		// Wire queue depth & busy message mode
 		if cfg.Queue.MaxDepth != nil && *cfg.Queue.MaxDepth > 0 {
 			engine.SetMaxQueuedMessages(*cfg.Queue.MaxDepth)
+		}
+		if cfg.Queue.Mode != "" {
+			engine.SetBusyMessageMode(cfg.Queue.Mode)
 		}
 
 		// Wire auto-compress settings

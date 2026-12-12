@@ -158,7 +158,8 @@ type CronConfig struct {
 
 // QueueConfig controls the per-session message queue.
 type QueueConfig struct {
-	MaxDepth *int `toml:"max_depth"` // max queued messages per session; default 5
+	MaxDepth *int   `toml:"max_depth"`      // max queued messages per session; default 5
+	Mode     string `toml:"mode,omitempty"` // "queue" (default) | "steer" (mid-turn inject when busy)
 }
 
 // WebhookConfig controls the external HTTP webhook endpoint.
