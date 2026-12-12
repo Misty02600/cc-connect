@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -66,6 +67,51 @@ func TestListAgyConversations_NoIndex(t *testing.T) {
 	_, found, err := listAgyConversations(t.TempDir(), "/work/proj")
 	if found || err != nil {
 		t.Fatalf("found=%v err=%v, want not found", found, err)
+	}
+}
+
+func TestFileURIToPath_WindowsDriveLetter(t *testing.T) {
+	got, ok := fileURIToPath("file:///C:/Users/Administrator/.cc-connect/workspace")
+	if !ok {
+		t.Fatal("fileURIToPath returned ok=false")
+	}
+	want := filepath.Clean(filepath.FromSlash("C:/Users/Administrator/.cc-connect/workspace"))
+	if got != want {
+		t.Fatalf("fileURIToPath() = %q, want %q", got, want)
+	}
+	if !workspaceMatches(`["file:///C:/Users/Administrator/.cc-connect/workspace"]`, want) {
+		t.Fatalf("workspaceMatches failed for Windows file URI against %q", want)
+	}
+	if runtime.GOOS == "windows" && !workspaceMatches(`["file:///c:/users/administrator/.cc-connect/workspace"]`, want) {
+		t.Fatalf("workspaceMatches should match case-insensitively on Windows against %q", want)
+	}
+
+	gotEncoded, ok := fileURIToPath("file:///D:/%E8%AF%BE%E9%A2%98/%E6%A1%86%E6%9E%B6")
+	if !ok {
+		t.Fatal("fileURIToPath returned ok=false for percent-encoded URI")
+	}
+	wantEncoded := filepath.Clean(filepath.FromSlash("D:/课题/框架"))
+	if gotEncoded != wantEncoded {
+		t.Fatalf("fileURIToPath(encoded) = %q, want %q", gotEncoded, wantEncoded)
+	}
+}
+
+func TestListAgyConversations_WindowsDriveURI(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows-specific drive path matching test")
+	}
+	cliDir := t.TempDir()
+	writeAgyIndex(t, cliDir, [][]any{
+		{"win-chat", "Windows chat", "", 3, "2026-10-29 03:15:22+00:00", `["file:///C:/Users/Alice/.cc-connect/workspace"]`, ""},
+		{"other-chat", "Other", "", 1, "2026-10-29 03:16:00+00:00", `["file:///D:/Other"]`, ""},
+	})
+
+	sessions, found, err := listAgyConversations(cliDir, `c:\users\alice\.cc-connect\workspace`)
+	if err != nil || !found {
+		t.Fatalf("found=%v err=%v", found, err)
+	}
+	if len(sessions) != 1 || sessions[0].ID != "win-chat" {
+		t.Fatalf("sessions = %+v, want [win-chat]", sessions)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -45,7 +46,7 @@ func listAgyConversations(cliDir, workDir string) (sessions []core.AgentSessionI
 		return nil, false, nil
 	}
 
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro")
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(dbPath)+"?mode=ro")
 	if err != nil {
 		return nil, true, fmt.Errorf("antigravity: open conversation index: %w", err)
 	}
@@ -107,6 +108,23 @@ func absPath(p string) string {
 	return p
 }
 
+// fileURIToPath converts a file:// URI into a cleaned local filesystem path,
+// stripping the leading slash before a Windows drive letter (/C:/... -> C:\...).
+func fileURIToPath(rawURI string) (string, bool) {
+	parsed, err := url.Parse(rawURI)
+	if err != nil || parsed.Scheme != "file" {
+		return "", false
+	}
+	p := parsed.Path
+	if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
+		p = "//" + parsed.Host + p
+	}
+	if len(p) >= 3 && p[0] == '/' && ((p[1] >= 'A' && p[1] <= 'Z') || (p[1] >= 'a' && p[1] <= 'z')) && p[2] == ':' {
+		p = p[1:]
+	}
+	return filepath.Clean(filepath.FromSlash(p)), true
+}
+
 // workspaceMatches reports whether a JSON list of file:// URIs contains dir.
 func workspaceMatches(raw, dir string) bool {
 	var uris []string
@@ -114,11 +132,15 @@ func workspaceMatches(raw, dir string) bool {
 		return false
 	}
 	for _, u := range uris {
-		parsed, err := url.Parse(u)
-		if err != nil || parsed.Scheme != "file" {
+		p, ok := fileURIToPath(u)
+		if !ok {
 			continue
 		}
-		if filepath.Clean(parsed.Path) == dir {
+		if runtime.GOOS == "windows" {
+			if strings.EqualFold(filepath.Clean(absPath(p)), dir) {
+				return true
+			}
+		} else if p == dir {
 			return true
 		}
 	}
