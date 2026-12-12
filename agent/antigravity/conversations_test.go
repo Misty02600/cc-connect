@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -66,6 +67,32 @@ func TestListAgyConversations_NoIndex(t *testing.T) {
 	_, found, err := listAgyConversations(t.TempDir(), "/work/proj")
 	if found || err != nil {
 		t.Fatalf("found=%v err=%v, want not found", found, err)
+	}
+}
+
+func TestFileURIToPath_WindowsDriveLetter(t *testing.T) {
+	got, ok := fileURIToPath("file:///C:/Users/Administrator/.cc-connect/workspace")
+	if !ok {
+		t.Fatal("fileURIToPath returned ok=false")
+	}
+	want := filepath.Clean(filepath.FromSlash("C:/Users/Administrator/.cc-connect/workspace"))
+	if got != want {
+		t.Fatalf("fileURIToPath() = %q, want %q", got, want)
+	}
+	if !workspaceMatches(`["file:///C:/Users/Administrator/.cc-connect/workspace"]`, want) {
+		t.Fatalf("workspaceMatches failed for Windows file URI against %q", want)
+	}
+	if runtime.GOOS == "windows" && !workspaceMatches(`["file:///c:/users/administrator/.cc-connect/workspace"]`, want) {
+		t.Fatalf("workspaceMatches should match case-insensitively on Windows against %q", want)
+	}
+
+	gotEncoded, ok := fileURIToPath("file:///D:/%E8%AF%BE%E9%A2%98/%E6%A1%86%E6%9E%B6")
+	if !ok {
+		t.Fatal("fileURIToPath returned ok=false for percent-encoded URI")
+	}
+	wantEncoded := filepath.Clean(filepath.FromSlash("D:/课题/框架"))
+	if gotEncoded != wantEncoded {
+		t.Fatalf("fileURIToPath(encoded) = %q, want %q", gotEncoded, wantEncoded)
 	}
 }
 
