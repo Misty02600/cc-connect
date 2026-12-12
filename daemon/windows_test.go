@@ -81,6 +81,12 @@ func TestWindowsTaskCreateUsesLimitedInteractivePrincipal(t *testing.T) {
 	}
 	for _, want := range []string{
 		`New-ScheduledTaskAction`,
+		`New-ScheduledTaskSettingsSet`,
+		`-AllowStartIfOnBatteries`,
+		`-DontStopIfGoingOnBatteries`,
+		`-StartWhenAvailable`,
+		`-ExecutionTimeLimit ([TimeSpan]::Zero)`,
+		`-Settings $settings`,
 		`Register-ScheduledTask`,
 		`-LogonType Interactive`,
 		`-RunLevel Limited`,
